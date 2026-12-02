@@ -42,6 +42,11 @@ h1{margin:0;font-size:22px;font-weight:800;letter-spacing:-.02em}
 .btn.danger:hover{background:#c93a4b}
 .btn.sm{padding:5px 10px;font-size:12px;border-radius:8px}
 .btn.icon{padding:8px 11px}
+.presetbar{display:flex;gap:8px;align-items:center;margin-right:6px;padding-right:14px;border-right:1px solid var(--line2)}
+select.sel{background:#0e1117;border:1px solid var(--line2);border-radius:10px;padding:8px 12px;min-width:180px;cursor:pointer;outline:none;font-size:13px}
+select.sel:hover{border-color:#4b566d}
+select.sel:focus-visible{border-color:var(--accent);box-shadow:0 0 0 3px var(--accentbg)}
+select.sel:disabled{opacity:.5;cursor:default}
 .btn:focus-visible,.inp:focus-visible,.tile:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 /* 3단 */
@@ -192,6 +197,10 @@ progress{width:100%;height:12px;accent-color:var(--accent);margin-top:8px}
       <span class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h10l6 6v10a0 0 0 0 1 0 0H4z"/><path d="M14 4v6h6"/><path d="M8 15h8M8 18h5"/></svg></span>
       <h1>파일 이름 일괄 수정</h1>
     </div>
+    <div class="presetbar">
+      <select class="sel" id="presetSel" title="선택하면 해당 프리셋의 리스트 구성을 바로 불러옵니다" aria-label="프리셋 불러오기"></select>
+      <button class="btn" id="btnPresetSave" title="현재 리스트 구성을 프리셋으로 저장">프리셋 저장</button>
+    </div>
     <button class="btn icon" id="btnUndo" title="되돌리기 (Ctrl+Z)">↶</button>
     <button class="btn icon" id="btnRedo" title="다시 실행 (Ctrl+Y)">↷</button>
     <button class="btn" id="btnOrder">리스트 순서</button>
@@ -328,6 +337,7 @@ function loadSettings(){
 }
 let saveT=null;
 function saveSettings(){
+  renderPresetSelect();
   clearTimeout(saveT);
   saveT=setTimeout(()=>{ try{ localStorage.setItem(LS,JSON.stringify({lists:S.lists.map(l=>l.name),start:S.opts.start,sep:S.opts.sep,pad:S.opts.pad,move:S.opts.move,grid:S.grid,presets:S.presets})); }catch(e){} },150);
 }
@@ -951,6 +961,37 @@ function applyPreset(name,replace){
   }
   renderAll();
 }
+/* 메인 화면 상단의 프리셋 선택 박스 / 저장 버튼 */
+function renderPresetSelect(){
+  const sel=$('#presetSel'); if(!sel) return;
+  const keys=Object.keys(S.presets);
+  sel.textContent='';
+  sel.append(new Option(keys.length?'프리셋 불러오기…':'저장된 프리셋 없음',''));
+  keys.forEach(k=>sel.append(new Option(k,k)));
+  sel.value=''; sel.disabled=!keys.length;
+}
+async function loadPreset(name,replace=true){
+  if(!S.presets[name]) return false;
+  if(!cleanPresetNames(S.presets[name]).length){ await alertBox('비어 있는 프리셋입니다.'); return false; }
+  if(replace){
+    const lost=presetLostFiles(name);
+    if(lost&&!await confirmBox(`프리셋에 없는 리스트에 담긴 파일 ${lost}개는\n파일 첨부 창으로 돌아갑니다. 계속할까요?`,{title:'프리셋 불러오기'})) return false;
+  }
+  applyPreset(name,replace); S.lastPreset=name;
+  toast(`'${name}' 프리셋을 ${replace?'불러왔습니다':'추가했습니다'}`);
+  return true;
+}
+async function savePresetQuick(){
+  if(!S.lists.length){ await alertBox('저장할 리스트가 없습니다.\n먼저 [리스트 추가]로 리스트를 만들어 주세요.'); return; }
+  const v=await promptBox('현재 리스트 구성을 프리셋으로 저장합니다.\n프리셋 이름을 입력하세요.',S.lastPreset||'',{title:'프리셋 저장'});
+  if(v==null) return;
+  const name=v.trim(); if(!name){ await alertBox('프리셋 이름을 입력해 주세요.'); return; }
+  const key=Object.keys(S.presets).find(k=>k.toLowerCase()===name.toLowerCase());
+  if(key!==undefined&&!await confirmBox(`'${key}' 프리셋을 현재 리스트로 덮어쓸까요?`,{title:'프리셋 덮어쓰기',ok:'덮어쓰기'})) return;
+  const use=key!==undefined?key:name;
+  S.presets[use]=S.lists.map(l=>l.name); S.lastPreset=use; saveSettings();
+  toast(`'${use}' 프리셋을 저장했습니다`);
+}
 function openPresets(){
   let sel=null, ctl=null;
   const box=h('div',{class:'plist'}), detail=h('div',{class:'detail'}), inp=h('input',{class:'inp',placeholder:'예: 주일예배, 수요예배'});
@@ -976,7 +1017,7 @@ function openPresets(){
       const lost=presetLostFiles(sel);
       if(lost&&!await confirmBox(`프리셋에 없는 리스트에 담긴 파일 ${lost}개는\n파일 첨부 창으로 돌아갑니다. 계속할까요?`,{title:'프리셋 불러오기'})) return;
     }
-    applyPreset(sel,replace); toast(`'${sel}' 프리셋을 ${replace?'불러왔습니다':'추가했습니다'}`); ctl.close(true);
+    applyPreset(sel,replace); S.lastPreset=sel; toast(`'${sel}' 프리셋을 ${replace?'불러왔습니다':'추가했습니다'}`); ctl.close(true);
   };
   const del=async()=>{
     if(!sel||!S.presets[sel]){await alertBox('삭제할 프리셋을 선택해 주세요.');return;}
@@ -1173,6 +1214,11 @@ function init(){
   $('#selAll').onclick=()=>{S.anchor=null;selectOnly(S.files,'files');};
   $('#delSel').onclick=removeSelectedFromApp;
   $('#btnAddList').onclick=addList; $('#btnPreset').onclick=openPresets;
+  $('#btnPresetSave').onclick=savePresetQuick;
+  $('#presetSel').addEventListener('change',async e=>{
+    const name=e.target.value; e.target.value=''; e.target.blur();       // 숫자 단축키가 선택 박스에 먹히지 않도록 포커스 해제
+    if(name) await loadPreset(name,true);
+  });
   $('#rowUp').onclick=()=>moveRows(-1); $('#rowDown').onclick=()=>moveRows(1);
   $('#rowBack').onclick=()=>{ if(S.selPanel==='lists'&&S.sel.size) returnToFiles([...S.sel]); else toast('목록 리스트에서 파일을 선택하세요'); };
   $('#btnEdit').onclick=openEdit; $('#btnOrder').onclick=openOrder; $('#btnReset').onclick=resetAll;
@@ -1197,7 +1243,7 @@ function init(){
   document.addEventListener('keydown',e=>{
     if(e.key==='Escape'&&$('#lightbox').classList.contains('on')){ $('#lightbox').classList.remove('on'); return; }
     if(document.querySelector('dialog[open]')) return;
-    const tag=(e.target.tagName||'').toLowerCase(); if(tag==='input'||tag==='textarea') return;
+    const tag=(e.target.tagName||'').toLowerCase(); if(tag==='input'||tag==='textarea'||tag==='select') return;
     const mod=e.ctrlKey||e.metaKey, k=e.key;
     if(mod&&(k==='z'||k==='Z')){ e.preventDefault(); e.shiftKey?redo():undo(); }
     else if(mod&&(k==='y'||k==='Y')){ e.preventDefault(); redo(); }
